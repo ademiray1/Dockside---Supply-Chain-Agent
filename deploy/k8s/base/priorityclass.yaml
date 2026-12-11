@@ -1,0 +1,10 @@
+# Long-lived serving groups outrank batch/dev pods so a scheduler preemption never
+# takes out one rank of a TP/PP group (which takes down the whole replica).
+apiVersion: scheduling.k8s.io/v1
+kind: PriorityClass
+metadata:
+  name: rack-inference-high
+value: 100000
+preemptionPolicy: PreemptLowerPriority
+globalDefault: false
+description: Multinode inference serving groups

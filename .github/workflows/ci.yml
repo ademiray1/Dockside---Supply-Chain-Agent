@@ -1,0 +1,82 @@
+# Every push: unit tests, then the reference app deployed from scratch two ways
+# (Docker Compose and a clean kind cluster) and validated with the Day0 conformance suite.
+name: ci
+on:
+  push:
+  pull_request:
+  schedule: [{cron: "0 7 * * *"}]   # nightly: catch upstream drift (libraries, images)
+
+permissions: {contents: read}
+
+jobs:
+  unit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - run: uv sync --frozen
+      - run: uv run ruff check .
+      - run: uv run pytest -q
+      - run: uv run dockside pins lint
+
+  compose-e2e:
+    needs: unit
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        config: [llama8b-h100-sim, fault-collective-timeout, fault-kv-oom]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - run: uv sync --frozen
+      - run: uv run dockside run configs/${{ matrix.config }}.yaml
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: "run-${{ matrix.config }}", path: runs/}
+
+  agent-e2e:
+    needs: unit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - run: uv sync --frozen
+      - run: docker compose up -d --build --wait
+      # grounded model must be promoted, a guessing model must be discarded
+      - run: uv run dockside eval --gym http://localhost:8090 --split eval --seeds 0-9 --run-id eval-good
+      - run: |
+          curl -s -X POST localhost:8080/debug/policy -H 'content-type: application/json' -d '{"policy":"sloppy"}'
+          if uv run dockside eval --gym http://localhost:8090 --seeds 0-9 --run-id eval-sloppy --baseline runs/eval-good; then echo "sloppy model was promoted"; exit 1; fi
+          curl -s -X POST localhost:8080/debug/policy -H 'content-type: application/json' -d '{"policy":"expert"}'
+      # training data from the train split only, then prove it does not leak into eval
+      - run: uv run dockside eval --gym http://localhost:8090 --split train --seeds 0-19 --run-id datagen --allow-discard
+      - run: uv run dockside sft-export runs/datagen --out runs/sft
+      - run: uv run dockside contamination --train runs/sft/train.jsonl --eval runs/eval-good
+      - run: uv run dockside langfuse runs/eval-good
+      - run: uv run dockside bench-agent --gym http://localhost:8090 --levels 1 8 --episodes 16
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: agent-runs, path: runs/}
+
+  kind-e2e:
+    needs: unit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: helm/kind-action@v1
+        with: {cluster_name: dockside}
+      - run: docker build -t dockside-sim:dev . && kind load docker-image dockside-sim:dev --name dockside
+      - run: kubectl apply -k deploy/k8s/overlays/cpu-sim
+      - run: kubectl -n dockside rollout status statefulset/engine --timeout=180s
+      - run: kubectl -n dockside rollout status deployment/router --timeout=120s
+      - run: kubectl -n dockside wait --for=condition=complete job/conformance --timeout=300s
+      - run: kubectl -n dockside wait --for=condition=complete job/agent-eval --timeout=300s
+      - run: kubectl -n dockside logs job/agent-eval
+      - if: always()
+        run: |
+          kubectl -n dockside logs job/conformance || true
+          kubectl -n dockside get pods -o wide
+          kubectl -n dockside logs -l app=engine --tail=200 > engine.log || true
+          pip install -q . && dockside diagnose --logs engine.log || true
+      - run: kubectl kustomize deploy/k8s/overlays/gpu-vllm > /dev/null   # GPU overlay must render

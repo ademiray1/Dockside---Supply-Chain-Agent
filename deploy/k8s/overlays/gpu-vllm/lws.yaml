@@ -1,0 +1,131 @@
+apiVersion: leaderworkerset.x-k8s.io/v1
+kind: LeaderWorkerSet
+metadata:
+  name: vllm-llama-3.1-70b
+  namespace: dockside
+  annotations:
+    dockside.io/plan: tp=8,pp=2
+spec:
+  replicas: 1
+  leaderWorkerTemplate:
+    size: 2
+    restartPolicy: RecreateGroupOnPodRestart
+    leaderTemplate:
+      metadata:
+        labels:
+          app: vllm
+          role: leader
+      spec:
+        priorityClassName: rack-inference-high
+        nodeSelector:
+          dockside.io/accelerator: h100-80g
+        tolerations:
+        - key: nvidia.com/gpu
+          operator: Exists
+          effect: NoSchedule
+        containers:
+        - name: vllm-leader
+          image: vllm/vllm-openai:v0.11.0@sha256:014a95f21c9edf6abe0aea6b07353f96baa4ec291c427bb1176dc7c93a85845c
+          command:
+          - /bin/sh
+          - -c
+          - ray start --head --port=6379 && vllm serve meta-llama/Llama-3.1-70B-Instruct
+            --tensor-parallel-size 8 --pipeline-parallel-size 2 --gpu-memory-utilization
+            0.90 --max-model-len 32768 --max-num-seqs 128 --distributed-executor-backend
+            ray --port 8000
+          env:
+          - name: HF_TOKEN
+            valueFrom:
+              secretKeyRef:
+                name: hf-token
+                key: token
+                optional: true
+          - name: NCCL_DEBUG
+            value: WARN
+          - name: NCCL_SOCKET_IFNAME
+            value: eth0
+          - name: TORCH_NCCL_ASYNC_ERROR_HANDLING
+            value: '1'
+          resources:
+            limits:
+              nvidia.com/gpu: 8
+            requests:
+              nvidia.com/gpu: 8
+          volumeMounts:
+          - name: dshm
+            mountPath: /dev/shm
+          ports:
+          - containerPort: 8000
+            name: http
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 8000
+            periodSeconds: 10
+            failureThreshold: 60
+        volumes:
+        - name: dshm
+          emptyDir:
+            medium: Memory
+            sizeLimit: 32Gi
+    workerTemplate:
+      metadata:
+        labels:
+          app: vllm
+          role: worker
+      spec:
+        priorityClassName: rack-inference-high
+        nodeSelector:
+          dockside.io/accelerator: h100-80g
+        tolerations:
+        - key: nvidia.com/gpu
+          operator: Exists
+          effect: NoSchedule
+        containers:
+        - name: vllm-worker
+          image: vllm/vllm-openai:v0.11.0@sha256:014a95f21c9edf6abe0aea6b07353f96baa4ec291c427bb1176dc7c93a85845c
+          command:
+          - /bin/sh
+          - -c
+          - ray start --address=$(LWS_LEADER_ADDRESS):6379 --block
+          env:
+          - name: HF_TOKEN
+            valueFrom:
+              secretKeyRef:
+                name: hf-token
+                key: token
+                optional: true
+          - name: NCCL_DEBUG
+            value: WARN
+          - name: NCCL_SOCKET_IFNAME
+            value: eth0
+          - name: TORCH_NCCL_ASYNC_ERROR_HANDLING
+            value: '1'
+          resources:
+            limits:
+              nvidia.com/gpu: 8
+            requests:
+              nvidia.com/gpu: 8
+          volumeMounts:
+          - name: dshm
+            mountPath: /dev/shm
+        volumes:
+        - name: dshm
+          emptyDir:
+            medium: Memory
+            sizeLimit: 32Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: vllm
+  namespace: dockside
+spec:
+  selector:
+    app: vllm
+    role: leader
+  ports:
+  - port: 8000
+    targetPort: 8000
+    name: http
+

@@ -1,0 +1,15 @@
+# The same Day0 checks an evaluator runs, executed from inside the cluster.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: conformance
+spec:
+  backoffLimit: 0
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: conformance
+          image: dockside-sim:dev
+          imagePullPolicy: IfNotPresent
+          command: ["sh", "-c", "until python -c \"import urllib.request; urllib.request.urlopen('http://router:8080/health')\" 2>/dev/null; do sleep 2; done; dockside validate --url http://router:8080"]

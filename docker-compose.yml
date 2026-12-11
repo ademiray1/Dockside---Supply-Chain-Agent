@@ -1,0 +1,71 @@
+name: dockside
+# Two simulated engine replicas (think: two TP groups on two nodes) behind the router.
+# `dockside run configs/<x>.yaml` writes runs/<id>/sim.env from the topology plan and
+# passes it with --env-file; the defaults below make plain `docker compose up` work too.
+x-worker: &worker
+  image: dockside-sim:dev
+  build: .
+  environment: &worker-env
+    ROLE: worker
+    SCM_ORACLE: ${SCM_ORACLE:-right}
+    AGENT_POLICY: ${AGENT_POLICY:-expert}
+    MODEL_NAME: ${MODEL_NAME:-sim/llama-3.1-8b}
+    TP: ${TP:-1}
+    PP: ${PP:-1}
+    KV_CAPACITY_TOKENS: ${KV_CAPACITY_TOKENS:-200000}
+    MAX_MODEL_LEN: ${MAX_MODEL_LEN:-8192}
+    MAX_NUM_SEQS: ${MAX_NUM_SEQS:-64}
+    DECODE_MS_PER_TOKEN: ${DECODE_MS_PER_TOKEN:-8}
+    PREFILL_MS_PER_1K: ${PREFILL_MS_PER_1K:-40}
+    SPEED_SCALE: ${SPEED_SCALE:-1.0}
+  healthcheck: &hc
+    test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+    interval: 2s
+    timeout: 2s
+    retries: 30
+
+services:
+  worker-0:
+    <<: *worker
+    environment:
+      <<: *worker-env
+      REPLICA_ID: worker-0
+      FAULT: ${FAULT_0:-none}
+      FAULT_AFTER: ${FAULT_AFTER_0:-0}
+    ports: ["8001:8000"]
+
+  worker-1:
+    <<: *worker
+    environment:
+      <<: *worker-env
+      REPLICA_ID: worker-1
+      FAULT: ${FAULT_1:-none}
+      FAULT_AFTER: ${FAULT_AFTER_1:-0}
+    ports: ["8002:8000"]
+
+  router:
+    image: dockside-sim:dev
+    environment:
+      ROLE: router
+      REPLICA_URLS: http://worker-0:8000,http://worker-1:8000
+      UPSTREAM_TIMEOUT: ${UPSTREAM_TIMEOUT:-30}
+      GYM_URL: http://gym:8090
+    ports: ["8080:8080"]
+    depends_on:
+      worker-0: {condition: service_healthy}
+      worker-1: {condition: service_healthy}
+    healthcheck:
+      <<: *hc
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8080/health')"]
+
+  # Synthetic warehouse the operator agent acts on: isolated episodes, tool calls, scoring.
+  gym:
+    image: dockside-sim:dev
+    environment:
+      ROLE: gym
+      MODEL_URL: http://router:8080
+      MAX_EPISODES: ${MAX_EPISODES:-32}
+    ports: ["8090:8090"]
+    healthcheck:
+      <<: *hc
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8090/health')"]

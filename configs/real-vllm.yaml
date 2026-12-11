@@ -1,0 +1,10 @@
+# Point the same pipeline at a real endpoint (vllm serve, a LeaderWorkerSet Service, ...):
+#   dockside run configs/real-vllm.yaml --url http://<host>:8000 --logs leader.log
+name: real-vllm-day0
+model: llama-3.1-70b
+gpu: h100-80g
+cluster: {nodes: 2, gpus_per_node: 8}
+layout: {tp: 8, pp: 2}
+serving: {gpu_memory_utilization: 0.90, max_model_len: 32768, max_num_seqs: 128}
+target: {mode: url}
+bench: {levels: [1, 16, 64], requests_per_level: 64, prompt_tokens: 1024, max_tokens: 128}

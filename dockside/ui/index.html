@@ -1,0 +1,584 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Dockside: warehouse AI agent on rack-scale inference</title>
+<style>
+  :root {
+    --bg: #f6f6f3; --panel: #ffffff; --ink: #1d1d1b; --muted: #6b6b66; --line: #d9d9d3;
+    --edge: #44443f; --accent: #2f6fed; --ok: #2e9d57; --bad: #d64545; --warn: #f08c2e;
+    --g-green: #f1f8ea; --s-green: #7cb342; --n-green: #dcedc8; --b-green: #558b2f;
+    --g-blue: #eef4fd; --s-blue: #5b8def; --n-blue: #d6e4fb; --b-blue: #3366cc;
+    --g-purple: #f6effc; --s-purple: #9c6ade; --n-purple: #e8dafa; --b-purple: #7b45c4;
+    --g-orange: transparent; --s-orange: #f08c2e; --n-orange: #ffe7cc; --b-orange: #e07b00;
+    --g-amber: #fff7e3; --s-amber: #d9a400; --n-amber: #ffe8a8; --b-amber: #b98900;
+    --g-gray: #f3f3f1; --s-gray: #8a8a85; --n-gray: #e8e8e5; --b-gray: #5f5f5a;
+    --g-red: #fdf0f0; --s-red: #e06666; --n-red: #f9d6d6; --b-red: #c0392b;
+    --packet: #2f6fed; --glow: rgba(47,111,237,.45);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #131412; --panel: #1c1d1b; --ink: #ecece8; --muted: #9a9a94; --line: #34352f;
+      --edge: #b9b9b2; --accent: #6d9bff; --ok: #4cc27a; --bad: #ff6b6b;
+      --g-green: #18210f; --n-green: #23331a; --b-green: #8bc34a;
+      --g-blue: #111a2b; --n-blue: #1a2a47; --b-blue: #7ea6ff;
+      --g-purple: #1e1529; --n-purple: #2d2042; --b-purple: #b892f0;
+      --n-orange: #3a2810; --g-amber: #241d0b; --n-amber: #3a2f0f; --b-amber: #f0c040;
+      --g-gray: #1b1c1a; --n-gray: #2a2b28; --b-gray: #bdbdb6;
+      --g-red: #2a1414; --n-red: #3d1d1d; --b-red: #ff8a80;
+      --packet: #6d9bff; --glow: rgba(109,155,255,.55);
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #131412; --panel: #1c1d1b; --ink: #ecece8; --muted: #9a9a94; --line: #34352f;
+    --edge: #b9b9b2; --accent: #6d9bff; --ok: #4cc27a; --bad: #ff6b6b;
+    --g-green: #18210f; --n-green: #23331a; --b-green: #8bc34a;
+    --g-blue: #111a2b; --n-blue: #1a2a47; --b-blue: #7ea6ff;
+    --g-purple: #1e1529; --n-purple: #2d2042; --b-purple: #b892f0;
+    --n-orange: #3a2810; --g-amber: #241d0b; --n-amber: #3a2f0f; --b-amber: #f0c040;
+    --g-gray: #1b1c1a; --n-gray: #2a2b28; --b-gray: #bdbdb6;
+    --g-red: #2a1414; --n-red: #3d1d1d; --b-red: #ff8a80;
+    --packet: #6d9bff; --glow: rgba(109,155,255,.55);
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+         font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  header { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px;
+           padding: 18px 20px 10px; }
+  header h1 { margin: 0; font-size: 24px; letter-spacing: -.02em; }
+  header p { margin: 0; color: var(--muted); }
+  .chip { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 99px;
+          border: 1px solid var(--line); background: var(--panel); font-size: 12px; color: var(--muted); }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+  .dot.on { background: var(--ok); } .dot.off { background: var(--bad); }
+  .spacer { flex: 1; }
+  .toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 0 20px 12px; }
+  button { font: inherit; cursor: pointer; border: 1px solid var(--line); background: var(--panel);
+           color: var(--ink); border-radius: 8px; padding: 6px 12px; }
+  button:hover { border-color: var(--accent); }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button.active { outline: 2px solid var(--accent); outline-offset: 1px; }
+  button:disabled { opacity: .5; cursor: default; }
+  label.inline { display: inline-flex; gap: 6px; align-items: center; color: var(--muted); font-size: 13px; }
+  main { display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 16px; padding: 0 20px 24px; }
+  @media (max-width: 1000px) { main { grid-template-columns: 1fr; } }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; }
+  .diagram { padding: 8px; overflow: hidden; }
+  svg { width: 100%; height: auto; display: block; }
+  aside { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+  aside .card { padding: 12px 14px; }
+  aside h2 { margin: 0 0 8px; font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+  #details h3 { margin: 0 0 4px; font-size: 17px; }
+  #details code, .mono { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 12px; }
+  textarea, input[type=text] { width: 100%; font: inherit; color: var(--ink); background: var(--bg);
+           border: 1px solid var(--line); border-radius: 8px; padding: 8px; }
+  textarea { min-height: 60px; resize: vertical; }
+  .row { display: flex; gap: 8px; align-items: center; margin-top: 8px; flex-wrap: wrap; }
+  #log { max-height: 260px; overflow: auto; margin: 0; padding: 0; list-style: none; font-size: 12.5px; }
+  #log li { padding: 5px 0; border-bottom: 1px dashed var(--line); }
+  #log li .n { color: var(--accent); font-weight: 600; margin-right: 6px; }
+  #log li.bad .n { color: var(--bad); } #log li.ok .n { color: var(--ok); }
+  pre.resp { margin: 8px 0 0; max-height: 220px; overflow: auto; background: var(--bg);
+             border-radius: 8px; padding: 8px; font-size: 11.5px; white-space: pre-wrap; word-break: break-word; }
+  .review { border: 1px solid var(--line); border-radius: 8px; padding: 8px; margin-top: 8px; font-size: 13px; }
+  .review .q { font-weight: 600; } .review .r { color: var(--warn); font-size: 12px; }
+  .muted { color: var(--muted); }
+  footer { text-align: center; color: var(--muted); padding: 0 20px 24px; font-style: italic; }
+
+  /* ---- diagram ---- */
+  .grp rect { stroke-width: 2; stroke-dasharray: 7 5; }
+  .grp text { font-weight: 700; font-size: 15px; }
+  .node { cursor: pointer; }
+  .node rect.box { stroke-width: 1.5; filter: drop-shadow(0 2px 2px rgba(0,0,0,.12)); transition: transform .2s; }
+  .node text { fill: var(--ink); pointer-events: none; }
+  .node .lbl { font-weight: 650; font-size: 15px; }
+  .node .sub { font-size: 10.5px; fill: var(--muted); }
+  .node:hover rect.box, .node.sel rect.box { stroke: var(--accent); stroke-width: 3; }
+  .node.pulse rect.box { animation: pulse .9s ease-out; }
+  .node.down rect.box { stroke: var(--bad); stroke-width: 3; stroke-dasharray: 6 4; opacity: .7; }
+  .node.fail rect.box { stroke: var(--bad); stroke-width: 3; animation: shake .45s; }
+  .node.wait rect.box { stroke: var(--warn); stroke-width: 3; animation: breathe 1.2s ease-in-out infinite; }
+  @keyframes pulse { 0% { filter: drop-shadow(0 0 0 var(--glow)); } 40% { filter: drop-shadow(0 0 12px var(--glow)); } 100% { filter: drop-shadow(0 0 0 transparent); } }
+  @keyframes shake { 0%,100% { transform: translateX(0); } 25% { transform: translateX(-4px); } 75% { transform: translateX(4px); } }
+  @keyframes breathe { 50% { stroke-opacity: .3; } }
+  .edge { fill: none; stroke: var(--edge); stroke-width: 2; stroke-linejoin: round;
+          stroke-dasharray: 8 6; animation: flow 1s linear infinite; opacity: .75; }
+  .edge.retry { stroke: var(--warn); } .edge.fallback { stroke: var(--s-purple); }
+  .edge.dashed { stroke: var(--s-gray); stroke-dasharray: 3 5; }
+  .edge.active { stroke: var(--packet); stroke-width: 3.5; opacity: 1; }
+  .edge.failed { stroke: var(--bad); stroke-width: 3.5; opacity: 1; }
+  svg.paused .edge { animation-play-state: paused; }
+  @keyframes flow { to { stroke-dashoffset: -28; } }
+  .elabel { font-size: 11px; fill: var(--muted); paint-order: stroke; stroke: var(--panel); stroke-width: 4px; }
+  .packet { fill: var(--packet); filter: drop-shadow(0 0 6px var(--glow)); }
+  .packet.bad { fill: var(--bad); }
+  @media (prefers-reduced-motion: reduce) { .edge { animation: none; } }
+  .chip.ok{color:var(--ok)} .chip.bad{color:var(--bad)}
+  table.res{width:100%;border-collapse:collapse;font-size:12px;margin-top:8px} table.res td,table.res th{padding:3px 4px;border-bottom:1px dashed var(--line);text-align:left}
+  .pass{color:var(--ok);font-weight:700} .fail{color:var(--bad);font-weight:700}
+  select{width:100%;font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:6px}
+  details summary{cursor:pointer;color:var(--muted);font-size:12px;margin-top:8px}
+  .scm{background:var(--g-green);border-left:3px solid var(--s-green);padding:6px 8px;border-radius:4px;margin:8px 0 0;font-size:13px}
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>Dockside: serve a warehouse AI agent, and prove it works</h1>
+    <p>Click any box for details, run a scenario, or ask the live stack a planner question.</p>
+  </div>
+  <div class="spacer"></div>
+  <span class="chip"><span class="dot" id="apiDot"></span><span id="apiText">checking router…</span></span>
+  <button id="themeBtn" title="Toggle theme">◐ Theme</button>
+</header>
+
+<div class="toolbar" id="toolbar">
+  <button data-sc="happy" class="primary">▶ Planner question</button>
+  <button data-sc="affinity">🧠 Shared prefix</button>
+  <button data-sc="failover">⚡ Replica failure</button>
+  <button data-sc="prove">✅ Proof it works</button>
+  <button data-sc="agent">🤖 Agent episode</button>
+  <button data-sc="evalloop">📊 Eval → data → Langfuse</button>
+  <button data-sc="plan">📐 Plan the rack</button>
+  <button data-sc="ship">🚀 Ship &amp; replay</button>
+  <span class="spacer"></span>
+  <label class="inline">Speed <input type="range" id="speed" min="0.5" max="3" step="0.25" value="1"></label>
+  <button id="flowBtn">⏸ Pause flows</button>
+</div>
+
+<main>
+  <div class="card diagram"><svg id="svg" role="img" aria-label="Animated architecture diagram"></svg></div>
+  <aside>
+    <section class="card" id="details"><h2>Details</h2></section>
+
+    <section class="card">
+      <h2>Live request</h2>
+      <select id="scSel"></select>
+      <details><summary>Show the full prompt sent to the model</summary><pre class="resp" id="promptView"></pre></details>
+      <div class="row">
+        <button class="primary" id="sendBtn">Ask this question</button>
+        <button id="allBtn">Ask all 6 and score</button>
+      </div>
+      <div id="result"></div>
+    </section>
+
+    <section class="card">
+      <h2>Warehouse agent (live)</h2>
+      <select id="agentTask"></select>
+      <div class="row">
+        <label class="inline">seed <input type="text" id="agentSeed" value="0" style="width:50px"></label>
+        <label class="inline">model <select id="agentPolicy" style="width:auto"><option value="expert">grounded</option><option value="sloppy">sloppy (guesses)</option></select></label>
+        <span class="spacer"></span>
+        <button class="primary" id="agentBtn">Run episode</button>
+      </div>
+      <div id="agentOut"></div>
+    </section>
+
+    <section class="card">
+      <h2>Break a replica</h2>
+      <div class="muted" style="font-size:12px;margin-bottom:6px">Break one replica; the router should still answer correctly. Replica 0 usually holds the shared prefix, so break that one to see a retry.</div>
+      <div class="row" style="margin-top:0">
+        <select id="faultTarget" style="width:auto"><option value="0">Replica 0</option><option value="1">Replica 1</option></select>
+        <button data-fault="kv_oom">CUDA OOM</button>
+        <button data-fault="collective_timeout">NCCL hang</button>
+        <button data-fault="none" class="primary">Heal</button>
+      </div>
+      <div id="faultNote" class="muted" style="font-size:12px;margin-top:6px"></div>
+    </section>
+
+    <section class="card">
+      <h2>Event log</h2>
+      <ol id="log"></ol>
+    </section>
+  </aside>
+</main>
+<footer>Simulator mode: replicas are CPU stand-ins for vLLM. Inventory data is synthetic. Not run on a multinode GPU cluster.</footer>
+
+<script src="topology.js"></script>
+<script>
+(() => {
+  const T = window.TOPOLOGY;
+  const NS = "http://www.w3.org/2000/svg";
+  const svg = document.getElementById("svg");
+  const byId = Object.fromEntries(T.nodes.map(n => [n.id, n]));
+  const el = (tag, attrs = {}, parent) => {
+    const e = document.createElementNS(NS, tag);
+    for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
+    if (parent) parent.appendChild(e);
+    return e;
+  };
+
+  svg.setAttribute("viewBox", `0 0 ${T.canvas.w} ${T.canvas.h}`);
+  const defs = el("defs", {}, svg);
+  const markers = { def: "var(--edge)", retry: "var(--warn)", fallback: "var(--s-purple)",
+                    dashed: "var(--s-gray)", active: "var(--packet)", failed: "var(--bad)" };
+  for (const [k, c] of Object.entries(markers)) {
+    const m = el("marker", { id: "arr-" + k, viewBox: "0 0 10 10", refX: 9, refY: 5,
+      markerWidth: 7, markerHeight: 7, orient: "auto-start-reverse" }, defs);
+    el("path", { d: "M0,0 L10,5 L0,10 z", style: `fill:${c}` }, m);
+  }
+  const gLayer = el("g", {}, svg), eLayer = el("g", {}, svg), nLayer = el("g", {}, svg), pLayer = el("g", {}, svg);
+  for (const g of T.groups) {
+    const grp = el("g", { class: "grp" }, gLayer);
+    el("rect", { x: g.x, y: g.y, width: g.w, height: g.h, rx: 14,
+      style: `fill:var(--g-${g.tone});stroke:var(--s-${g.tone})` }, grp);
+    const t = el("text", { x: g.x + g.w / 2, y: g.y + 20, "text-anchor": "middle", style: `fill:var(--s-${g.tone})` }, grp);
+    t.textContent = g.label;
+  }
+  const edgeEls = {};
+  for (const e of T.edges) {
+    const d = "M" + e.pts.map(p => p.join(",")).join(" L");
+    const kind = e.kind || "";
+    const p = el("path", { d, class: `edge ${kind}`, "marker-end": `url(#arr-${kind || "def"})` }, eLayer);
+    edgeEls[e.id] = { path: p, kind };
+    if (e.label) {
+      const [a, b] = e.pts;
+      const t = el("text", { x: (a[0] + b[0]) / 2 + (a[0] === b[0] ? 6 : 0),
+        y: (a[1] + b[1]) / 2 - (a[1] === b[1] ? 6 : 0), class: "elabel",
+        "text-anchor": a[0] === b[0] ? "start" : "middle" }, eLayer);
+      t.textContent = e.label;
+    }
+  }
+  const nodeEls = {};
+  for (const n of T.nodes) {
+    const g = el("g", { class: "node", tabindex: 0, role: "button", "aria-label": n.label }, nLayer);
+    el("rect", { class: "box", x: n.x, y: n.y, width: n.w, height: n.h, rx: 10,
+      style: `fill:var(--n-${n.tone});stroke:var(--b-${n.tone})` }, g);
+    const cy = n.y + n.h / 2 + (n.sub ? -6 : 5);
+    const t = el("text", { x: n.x + n.w / 2, y: cy, "text-anchor": "middle", class: "lbl" }, g);
+    t.textContent = `${n.icon}  ${n.label}`;
+    if (n.sub) {
+      const s = el("text", { x: n.x + n.w / 2, y: cy + 20, "text-anchor": "middle", class: "sub" }, g);
+      s.textContent = n.sub;
+    }
+    const select = () => showDetails(n.id);
+    g.addEventListener("click", select);
+    g.addEventListener("keydown", ev => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); select(); } });
+    nodeEls[n.id] = g;
+  }
+
+  function showDetails(id) {
+    const n = byId[id];
+    Object.values(nodeEls).forEach(g => g.classList.remove("sel"));
+    nodeEls[id].classList.add("sel");
+    const box = document.getElementById("details");
+    box.innerHTML = "";
+    const mk = (tag, text, cls) => { const e = document.createElement(tag); e.textContent = text; if (cls) e.className = cls; return e; };
+    box.append(mk("h2", "Details"), mk("h3", `${n.icon} ${n.label}`), mk("p", n.desc));
+    if (n.scm) box.append(mk("p", "In supply chain terms: " + n.scm, "scm"));
+    const c = mk("p", "", "muted"); c.innerHTML = "Code: <code></code>"; c.querySelector("code").textContent = n.file;
+    const ins = T.edges.filter(e => e.to === id).map(e => byId[e.from].label);
+    const outs = T.edges.filter(e => e.from === id).map(e => byId[e.to].label);
+    box.append(c, mk("p", `In: ${ins.join(", ") || "none"} · Out: ${outs.join(", ") || "none"}`, "muted"));
+  }
+
+  // ------------------------------------------------------------- animation
+  const speedEl = document.getElementById("speed");
+  const logEl = document.getElementById("log");
+  let runToken = 0, stepNo = 0;
+  const sleep = ms => new Promise(r => setTimeout(r, ms / Number(speedEl.value)));
+  function log(text, cls = "") {
+    const li = document.createElement("li"); li.className = cls;
+    const n = document.createElement("span"); n.className = "n"; n.textContent = `${++stepNo}.`;
+    li.append(n, document.createTextNode(text));
+    logEl.appendChild(li); logEl.scrollTop = logEl.scrollHeight;
+  }
+  function flash(id, cls = "pulse", ms = 900) {
+    const g = nodeEls[id]; if (!g) return;
+    g.classList.remove(cls); void g.getBBox(); g.classList.add(cls);
+    if (ms) setTimeout(() => g.classList.remove(cls), ms);
+  }
+  function travel(edgeId, { reverse = false, bad = false, token }) {
+    const { path, kind } = edgeEls[edgeId];
+    const edge = T.edges.find(e => e.id === edgeId);
+    const len = path.getTotalLength();
+    const dur = Math.max(450, len * 2.4) / Number(speedEl.value);
+    const dot = el("circle", { r: 7, class: "packet" + (bad ? " bad" : "") }, pLayer);
+    path.classList.add(bad ? "failed" : "active");
+    path.setAttribute("marker-end", `url(#arr-${bad ? "failed" : "active"})`);
+    return new Promise(resolve => {
+      const t0 = performance.now();
+      const frame = now => {
+        if (token !== runToken) { dot.remove(); return resolve(false); }
+        const k = Math.min(1, (now - t0) / dur);
+        const ease = k < .5 ? 2 * k * k : 1 - Math.pow(-2 * k + 2, 2) / 2;
+        const pt = path.getPointAtLength((reverse ? 1 - ease : ease) * len);
+        dot.setAttribute("cx", pt.x); dot.setAttribute("cy", pt.y);
+        if (k < 1) return requestAnimationFrame(frame);
+        dot.remove();
+        flash(reverse ? edge.from : edge.to, bad ? "fail" : "pulse");
+        setTimeout(() => { path.classList.remove("active", "failed");
+          path.setAttribute("marker-end", `url(#arr-${kind || "def"})`); }, 350);
+        resolve(true);
+      };
+      requestAnimationFrame(frame);
+    });
+  }
+  async function play(steps, title) {
+    const token = ++runToken;
+    stepNo = 0; logEl.innerHTML = "";
+    Object.values(nodeEls).forEach(g => g.classList.remove("wait", "fail"));
+    log(`— ${title} —`, "ok");
+    for (const s of steps) {
+      if (token !== runToken) return false;
+      if (s.log) log(s.log, s.bad ? "bad" : s.ok ? "ok" : "");
+      if (s.node) flash(s.node, s.nodeCls || "pulse", s.nodeCls === "wait" ? 0 : 900);
+      if (s.e) {
+        const ids = Array.isArray(s.e) ? s.e : [s.e];
+        await Promise.all(ids.map(id => travel(id, { reverse: !!s.r, bad: !!s.bad, token })));
+      }
+      if (s.wait) await sleep(s.wait);
+    }
+    return token === runToken;
+  }
+
+  // ------------------------------------------------------------- scenarios
+  const REP = [{ edge: "e6", gold: "e10", node: "w0" }, { edge: "e7", gold: "e10b", node: "w1" }];
+  const SC = {
+    happy: { title: "A planner question, end to end", steps: [
+      { e: "e1", log: "Planner asks: which SKUs will stock out before their PO arrives?" },
+      { e: "e2", log: "Inventory snapshot + planning rules are attached (same ~300 tokens every time)" },
+      { e: "e3", log: "Router receives POST /v1/chat/completions" },
+      { node: "scrape", e: "e4", log: "Router checks replica health, queue depth and KV cache use" },
+      { e: "e6", log: "Picks the least busy healthy replica" },
+      { node: "w0", log: "Replica: prefill the prompt, decode the answer token by token", wait: 600 },
+      { e: "e6", r: 1, log: "Answer streams back: ANSWER: SKU-103,SKU-107" },
+      { e: "e3", r: 1 }, { e: "e1", r: 1, log: "Planner sees the answer" },
+      { e: ["e10", "e10g"], log: "Compare with the golden answer computed from the data: PASS", ok: 1 },
+    ] },
+    affinity: { title: "Same prefix, same replica", steps: [
+      { e: "e3", log: "Question 1 arrives. The router remembers which replica got this 256-character prefix" },
+      { e: "e6", log: "Replica 0 computes the shared inventory prefix and caches it" },
+      { e: "e6", r: 1 },
+      { e: "e3", log: "Question 2 has the same long prefix, different last line" },
+      { node: "router", log: "Prefix affinity: send it to the replica that already holds the prefix (unless it is clearly busier)" },
+      { e: "e6", log: "Replica 0 again: prefill is mostly reused, so time to first token drops", ok: 1 },
+      { e: "e6", r: 1 },
+    ] },
+    failover: { title: "A replica fails, planners still get answers", steps: [
+      { e: "e3", log: "Request arrives while Replica 0 is broken (for example CUDA out of memory)" },
+      { e: "e6", log: "Router picks Replica 0" },
+      { e: "e6", bad: 1, log: "Replica 0 returns 500: CUDA out of memory", node: "w0", nodeCls: "fail" },
+      { node: "router", log: "Router retries on the other replica before any bytes reach the planner", wait: 300 },
+      { e: "e7", log: "Replica 1 takes the request" },
+      { e: "e7", r: 1, log: "Correct answer returned; the planner never saw the failure", ok: 1 },
+      { e: "e13", log: "Operator runs `dockside diagnose` on the logs: names the cause and next steps" },
+      { node: "diag", log: "k8s liveness restarts a replica stuck in an NCCL all-reduce (/health 503)" },
+    ] },
+    prove: { title: "How we prove it works", steps: [
+      { e: ["e10", "e10g"], log: "Golden check: 6 supply chain questions, answers computed from the data" },
+      { e: "e11", log: "Conformance: 8 checks (health, models, chat, stream, context limit, concurrency, determinism, metrics)" },
+      { e: "e12", log: "Load test: TTFT, inter-token latency, throughput at 1, 8, 32 users" },
+      { e: "e13", log: "Diagnose: logs and metrics become a named cause", ok: 1 },
+      { e: "e9", log: "Same checks run unchanged against real vLLM with --url" },
+    ] },
+    plan: { title: "Plan the rack", steps: [
+      { node: "cfg", log: "Config: Llama-3.1-70B on 2 nodes × 8 accelerators" },
+      { e: "p1", log: "Planner computes weights and KV cache per GPU, TP × PP layouts and all-reduce cost" },
+      { e: "p2", log: "Emits `vllm serve` args and a LeaderWorkerSet manifest (TP in a node, PP across nodes)", ok: 1 },
+    ] },
+    agent: { title: "One agent episode: question → tools → grounded answer", steps: [
+      { e: "a2", log: "Lease an isolated warehouse episode from the pool" },
+      { e: "a3", log: "Gym builds a private SQLite warehouse for this seed and picks the task" },
+      { e: "a1", log: "Turn 0: system rules + question + 6 tool schemas → model" },
+      { e: "e6", log: "Router sends it to a replica" }, { e: "e6", r: 1, log: "Model replies with tool calls, not text" },
+      { e: "a1", r: 1 },
+      { e: "a4", log: "Agent runs list_short_lines on the gym (the gym records the call)" },
+      { e: "a1", log: "Turn 1: conversation now includes the tool output → longer prompt" },
+      { e: "e6", log: "Same prefix → same replica (prefix cache reuse)" }, { e: "e6", r: 1 }, { e: "a1", r: 1 },
+      { e: "a4", log: "list_allocations, then move_allocation (write, invariants checked)" },
+      { e: "a1", log: "Final turn: model answers from tool outputs" }, { e: "a1", r: 1 },
+      { e: "a5", log: "Gym scores: database end state + grounding gates", ok: 1 },
+    ] },
+    evalloop: { title: "Evaluate, gate, build data, trace", steps: [
+      { node: "evalart", log: "6 tasks × N seeds × rollouts run in parallel through the pool" },
+      { e: "a6", log: "Every trajectory scored; analysis + promote/discard against gates and baseline" },
+      { e: "a7", log: "Train-split successes → SFT JSONL; eval split refused" },
+      { node: "sft", log: "Contamination guard: no shared IDs, prompts or near-duplicates" },
+      { e: "a8", log: "Traces, per-turn generations, tool spans and scores → Langfuse; golden dataset items", ok: 1 },
+    ] },
+    ship: { title: "Ship and reproduce", steps: [
+      { node: "args", log: "Manifest from the plan" },
+      { e: "p3", log: "Images pinned by sha256 digest; the linter fails on drift" },
+      { e: "p4", log: "Deployed on Docker Compose and on Kubernetes (k3s / kind)" },
+      { e: "p5", log: "Run stored with config hash, image digests and versions", ok: 1 },
+      { node: "replay", log: "`dockside replay` re-runs it later and diffs the numbers" },
+    ] },
+  };
+  document.querySelectorAll("[data-sc]").forEach(b => b.addEventListener("click", () => {
+    document.querySelectorAll("[data-sc]").forEach(x => x.classList.remove("active"));
+    b.classList.add("active");
+    play(SC[b.dataset.sc].steps, SC[b.dataset.sc].title);
+  }));
+  const flowBtn = document.getElementById("flowBtn");
+  flowBtn.addEventListener("click", () => {
+    const paused = svg.classList.toggle("paused");
+    flowBtn.textContent = paused ? "▶ Resume flows" : "⏸ Pause flows";
+  });
+  document.getElementById("themeBtn").addEventListener("click", () => {
+    const root = document.documentElement;
+    const dark = root.dataset.theme ? root.dataset.theme === "dark" : matchMedia("(prefers-color-scheme: dark)").matches;
+    root.dataset.theme = dark ? "light" : "dark";
+    try { localStorage.setItem("dockside-theme", root.dataset.theme); } catch (_) {}
+  });
+  try { const t = localStorage.getItem("dockside-theme"); if (t) document.documentElement.dataset.theme = t; } catch (_) {}
+
+  // ------------------------------------------------------------- live API
+  const apiDot = document.getElementById("apiDot"), apiText = document.getElementById("apiText");
+  const sendBtn = document.getElementById("sendBtn"), allBtn = document.getElementById("allBtn");
+  const resultEl = document.getElementById("result"), scSel = document.getElementById("scSel");
+  const promptView = document.getElementById("promptView"), faultNote = document.getElementById("faultNote");
+  let apiUp = false, scenarios = [], model = null, names = [];
+
+  async function j(path, opts) {
+    const r = await fetch(path, { headers: { "content-type": "application/json" }, ...opts });
+    if (!r.ok) throw new Error(`${r.status} ${await r.text()}`);
+    return r.json();
+  }
+  async function checkHealth() {
+    try {
+      const reps = await j("/debug/replicas");
+      names = Object.keys(reps);
+      const up = names.filter(n => reps[n].healthy).length;
+      apiUp = true;
+      apiDot.className = "dot " + (up ? "on" : "off");
+      const m = await (await fetch("/metrics")).text();
+      const num = k => (m.match(new RegExp(k + " (\\d+)")) || [0, 0])[1];
+      apiText.textContent = `router ok · ${up}/${names.length} replicas healthy · retries ${num("dockside_router_retries_total")} · prefix hits ${num("dockside_router_prefix_hits_total")}`;
+      REP.forEach((r, i) => nodeEls[r.node].classList.toggle("down", names[i] !== undefined && !reps[names[i]].healthy));
+    } catch {
+      apiUp = false; apiDot.className = "dot off";
+      apiText.textContent = "router offline: scenarios still work (run `docker compose up -d`)";
+    }
+    sendBtn.disabled = allBtn.disabled = !apiUp;
+  }
+  async function init() {
+    try {
+      scenarios = await j("/scm/scenarios");
+      model = (await j("/v1/models")).data[0].id;
+    } catch { return; }
+    scSel.innerHTML = "";
+    scenarios.forEach((s, i) => { const o = document.createElement("option"); o.value = i; o.textContent = s.question; scSel.appendChild(o); });
+    const upd = () => { promptView.textContent = scenarios[scSel.value].prompt; };
+    scSel.addEventListener("change", upd); upd();
+  }
+
+  async function ask(sc) {
+    const t0 = performance.now();
+    const r = await fetch("/v1/chat/completions", { method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ model, max_tokens: 32, temperature: 0, messages: [{ role: "user", content: sc.prompt }] }) });
+    const ms = Math.round(performance.now() - t0);
+    const path = (r.headers.get("x-dockside-path") || "").split(",").filter(Boolean);
+    const out = { ms, status: r.status, path, replica: r.headers.get("x-dockside-replica"),
+                  prefixHit: r.headers.get("x-dockside-prefix-hit") === "true", got: "", ok: false };
+    if (r.ok) {
+      const body = await r.json();
+      const text = body.choices[0].message.content;
+      const m = text.match(/ANSWER:\s*(.+)/);
+      out.got = m ? m[1].replace(/\s+/g, "").replace(/\.$/, "") : text.trim().slice(0, 40);
+      out.ok = out.got === sc.golden;
+    } else out.got = `HTTP ${r.status}`;
+    return out;
+  }
+  function liveSteps(out) {
+    const idx = n => Math.max(0, names.indexOf(n));
+    const steps = [
+      { e: "e1", log: "Planner question" }, { e: "e2", log: "Inventory snapshot + rules attached" },
+      { e: "e3", log: `Router picks a replica${out.prefixHit ? " (prefix-cache affinity hit)" : ""}` },
+    ];
+    out.path.forEach((n, i) => {
+      const R = REP[Math.min(idx(n), 1)];
+      if (i < out.path.length - 1) {
+        steps.push({ e: R.edge, bad: 1, log: `${n} failed (5xx) → router retries on another replica`, node: R.node, nodeCls: "fail" });
+      } else {
+        steps.push({ e: R.edge, log: `${n} serves the request` }, { node: R.node, wait: 300 },
+                   { e: R.edge, r: 1, log: `Answer: ${out.got}` });
+      }
+    });
+    const last = REP[Math.min(idx(out.replica), 1)];
+    steps.push({ e: "e3", r: 1 }, { e: "e1", r: 1 },
+      { e: [last.gold, "e10g"], log: out.ok ? "Matches the golden answer: PASS" : "Does not match the golden answer: FAIL", ok: out.ok, bad: !out.ok });
+    return steps;
+  }
+  function row(sc, o) {
+    return `<tr><td>${sc.id}</td><td>${sc.golden}</td><td>${o.got}</td><td class="${o.ok ? "pass" : "fail"}">${o.ok ? "PASS" : "FAIL"}</td><td>${o.ms}ms</td><td>${o.path.join("→") || "-"}</td></tr>`;
+  }
+  const HEAD = "<table class='res'><tr><th>question</th><th>expected</th><th>got</th><th></th><th>time</th><th>path</th></tr>";
+  sendBtn.addEventListener("click", async () => {
+    const sc = scenarios[scSel.value]; if (!sc) return;
+    resultEl.innerHTML = "…";
+    try {
+      const o = await ask(sc);
+      resultEl.innerHTML = HEAD + row(sc, o) + "</table>";
+      play(liveSteps(o), `Live: ${sc.id} · ${o.ms} ms · ${o.path.join(" → ")}`);
+    } catch (e) { resultEl.textContent = "Error: " + e.message; }
+    checkHealth();
+  });
+  allBtn.addEventListener("click", async () => {
+    resultEl.innerHTML = "…";
+    try {
+      const outs = await Promise.all(scenarios.map(ask));
+      resultEl.innerHTML = HEAD + outs.map((o, i) => row(scenarios[i], o)).join("") + "</table>" +
+        `<p class="${outs.every(o => o.ok) ? "pass" : "fail"}">${outs.filter(o => o.ok).length}/${outs.length} correct</p>`;
+      play(liveSteps(outs[0]), `Live: all ${outs.length} questions at once`);
+    } catch (e) { resultEl.textContent = "Error: " + e.message; }
+    checkHealth();
+  });
+  document.querySelectorAll("[data-fault]").forEach(b => b.addEventListener("click", async () => {
+    if (names.length < 2) return;
+    try {
+      await j("/debug/fault", { method: "POST", body: JSON.stringify({ replica: names[Number(document.getElementById("faultTarget").value)], fault: b.dataset.fault }) });
+      faultNote.textContent = { kv_oom: "The replica now returns CUDA OOM (500). Ask a question: the router retries.",
+        collective_timeout: "The replica is stuck in an all-reduce: /health is 503, the router routes around it.",
+        none: "Replica healed." }[b.dataset.fault];
+    } catch (e) { faultNote.textContent = "Error: " + e.message; }
+    checkHealth();
+  }));
+
+  // ------------------------------------------------------------- live agent
+  const agentTask = document.getElementById("agentTask"), agentOut = document.getElementById("agentOut");
+  async function initAgent() {
+    try {
+      const ts = await j("/gym/tasks");
+      agentTask.innerHTML = "";
+      ts.forEach(t => { const o = document.createElement("option"); o.value = t.task_id;
+        o.textContent = `${t.task_id}${t.write ? " (write)" : ""}: ${t.example}`; agentTask.appendChild(o); });
+      agentTask.value = "rebalance_ecom";
+    } catch { agentOut.innerHTML = "<p class='muted'>Gym not reachable (needs the gym service).</p>"; }
+  }
+  const esc = x => String(x).replace(/[&<>]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]));
+  document.getElementById("agentBtn").addEventListener("click", async () => {
+    agentOut.innerHTML = "…";
+    try {
+      await j("/debug/policy", { method: "POST", body: JSON.stringify({ policy: document.getElementById("agentPolicy").value }) });
+      const tr = await j("/gym/demo/episode", { method: "POST",
+        body: JSON.stringify({ task_id: agentTask.value, seed: Number(document.getElementById("agentSeed").value) || 0 }) });
+      const g = tr.score.grounding;
+      let h = `<p class="muted" style="font-size:12px">${esc(tr.prompt)}</p><table class="res"><tr><th>turn</th><th>prompt tok</th><th>replica</th><th>tool calls</th></tr>`;
+      tr.turns.forEach(t => { h += `<tr><td>${t.turn}</td><td>${t.prompt_tokens || 0}</td><td>${esc(t.replica || "")}</td><td>${(t.tool_calls || []).map(c => esc(c.name) + (c.error ? " ❌" : "")).join(", ") || "<i>final answer</i>"}</td></tr>`; });
+      h += `</table><pre class="resp">${esc(tr.answer)}</pre>`;
+      h += `<p class="${tr.score.reward === 1 ? "pass" : "fail"}">reward ${tr.score.reward} · correct ${tr.score.correct} · grounding ${g.pass ? "pass" : "FAIL: " + g.fails.join(", ")}</p>`;
+      h += `<p class="muted" style="font-size:12px;word-break:break-word">checks: ${esc(JSON.stringify(tr.score.checks))}</p>`;
+      agentOut.innerHTML = h;
+      const steps = [{ e: "a2", log: `Lease episode: ${tr.task_id} seed ${tr.seed}` }, { e: "a3" }];
+      tr.turns.forEach(t => {
+        const R = REP[Math.min(Math.max(0, names.indexOf(t.replica)), 1)];
+        steps.push({ e: "a1", log: `Turn ${t.turn}: ${t.prompt_tokens} prompt tokens → model` }, { e: R.edge }, { e: R.edge, r: 1 }, { e: "a1", r: 1 });
+        if (t.tool_calls && t.tool_calls.length) steps.push({ e: "a4", log: "Tools: " + t.tool_calls.map(c => c.name).join(", "), bad: t.tool_calls.some(c => c.error) });
+      });
+      steps.push({ e: "a5", log: tr.score.reward === 1 ? "Scored: correct and grounded" : "Scored: FAIL " + (g.fails.join(", ") || "wrong answer"), ok: tr.score.reward === 1, bad: tr.score.reward !== 1 });
+      play(steps, `Live agent: ${tr.task_id} · ${tr.turns.length} turns · ${tr.seconds}s`);
+    } catch (e) { agentOut.textContent = "Error: " + e.message; }
+    checkHealth();
+  });
+
+  showDetails("router");
+  initAgent();
+  init().then(checkHealth);
+  setInterval(checkHealth, 5000);
+  setTimeout(() => document.querySelector('[data-sc="happy"]').click(), 600);
+})();
+</script>
+</body>
+</html>

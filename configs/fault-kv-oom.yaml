@@ -1,0 +1,10 @@
+# Failure drill: worker-1 OOMs. Expect: router retries on worker-0, diagnosis names CUDA OOM.
+name: fault-kv-oom
+model: llama-3.1-8b
+gpu: h100-80g
+cluster: {nodes: 1, gpus_per_node: 2}
+layout: {tp: 1, pp: 1}
+serving: {gpu_memory_utilization: 0.90, max_model_len: 8192, max_num_seqs: 64}
+target: {mode: compose, url: http://localhost:8080}
+sim: {speed_scale: 0.2, fault: kv_oom, fault_replica: 1, fault_after: 3}
+bench: {levels: [1, 8], requests_per_level: 16, prompt_tokens: 128, max_tokens: 32}

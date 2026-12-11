@@ -1,0 +1,41 @@
+# Warehouse gym units. A StatefulSet + headless Service gives every pod a stable name
+# (gym-0.gym, gym-1.gym): episodes live in one pod's memory, so the evaluator's pool must
+# address pods individually instead of going through a load-balanced Service.
+apiVersion: v1
+kind: Service
+metadata:
+  name: gym
+spec:
+  clusterIP: None
+  selector: {app: gym}
+  ports: [{name: http, port: 8090}]
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: gym
+spec:
+  serviceName: gym
+  replicas: 2
+  podManagementPolicy: Parallel
+  selector:
+    matchLabels: {app: gym}
+  template:
+    metadata:
+      labels: {app: gym}
+    spec:
+      containers:
+        - name: gym
+          image: dockside-sim:dev
+          imagePullPolicy: IfNotPresent
+          env:
+            - {name: ROLE, value: gym}
+            - {name: MODEL_URL, value: "http://router:8080"}
+            - {name: MAX_EPISODES, value: "16"}
+          ports: [{containerPort: 8090, name: http}]
+          readinessProbe:
+            httpGet: {path: /health, port: 8090}
+            periodSeconds: 2
+          resources:
+            requests: {cpu: 100m, memory: 128Mi}
+            limits: {memory: 256Mi}

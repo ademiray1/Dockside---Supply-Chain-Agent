@@ -1,0 +1,17 @@
+# Agent evaluation from inside the cluster: 6 tasks x 5 seeds through the router, episodes
+# leased across both gym pods, artifacts + promote/discard decision printed to the log.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: agent-eval
+spec:
+  backoffLimit: 0
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: agent-eval
+          image: dockside-sim:dev
+          imagePullPolicy: IfNotPresent
+          workingDir: /tmp
+          command: ["sh", "-c", "for u in http://router:8080 http://gym-0.gym:8090 http://gym-1.gym:8090; do until python -c \"import urllib.request; urllib.request.urlopen('$u/health')\" 2>/dev/null; do sleep 2; done; done; dockside eval --url http://router:8080 --gym http://gym-0.gym:8090 http://gym-1.gym:8090 --pool-capacity 4 --seeds 0-4 --concurrency 8"]

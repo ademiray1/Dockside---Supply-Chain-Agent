@@ -1,0 +1,10 @@
+# Happy path: Llama-3.1-8B, one TP=1 replica per simulated node, real-time-ish timing.
+name: llama8b-h100-sim
+model: llama-3.1-8b
+gpu: h100-80g
+cluster: {nodes: 1, gpus_per_node: 2}
+layout: {tp: 1, pp: 1}
+serving: {gpu_memory_utilization: 0.90, max_model_len: 8192, max_num_seqs: 64}
+target: {mode: compose, url: http://localhost:8080}
+sim: {speed_scale: 0.5}
+bench: {levels: [1, 8, 32], requests_per_level: 32, prompt_tokens: 256, max_tokens: 64}

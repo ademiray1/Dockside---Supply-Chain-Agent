@@ -1,0 +1,41 @@
+[project]
+name = "dockside"
+version = "0.1.0"
+license = {text = "MIT"}
+description = "Serve a warehouse AI agent on rack-scale inference, and prove it works: planning, routing, evaluation and observability, runnable on a laptop"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi>=0.115",
+    "uvicorn[standard]>=0.30",
+    "httpx>=0.27",
+    "pydantic>=2.8",
+    "pyyaml>=6.0",
+]
+
+[project.scripts]
+dockside = "dockside.cli:main"
+
+[dependency-groups]
+dev = ["pytest>=8.3", "pytest-asyncio>=0.24", "ruff>=0.6"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["dockside"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM", "ASYNC", "RUF"]
+ignore = ["E501", "RUF001", "RUF002", "RUF003", "ASYNC110", "SIM108"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]
+markers = ["e2e: needs Docker (compose stack)"]

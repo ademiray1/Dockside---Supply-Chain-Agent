@@ -1,0 +1,10 @@
+# Llama-3.1-70B on 2x8 H100: TP=8 inside each node, one replica per node.
+name: llama70b-2x8-h100-sim
+model: llama-3.1-70b
+gpu: h100-80g
+cluster: {nodes: 2, gpus_per_node: 8}
+layout: {tp: 8, pp: 1}
+serving: {gpu_memory_utilization: 0.90, max_model_len: 16384, max_num_seqs: 128}
+target: {mode: compose, url: http://localhost:8080}
+sim: {speed_scale: 0.5}
+bench: {levels: [1, 16, 64], requests_per_level: 64, prompt_tokens: 512, max_tokens: 64}

@@ -1,0 +1,14 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: conformance
+spec:
+  backoffLimit: 0
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: conformance
+          image: dockside-sim:dev
+          imagePullPolicy: IfNotPresent
+          command: ["sh", "-c", "until python -c \"import urllib.request; urllib.request.urlopen('http://vllm:8000/health')\"; do sleep 10; done; dockside validate --url http://vllm:8000 && dockside bench --url http://vllm:8000 --levels 1 16 64 --prompt-tokens 1024 --max-tokens 128"]
